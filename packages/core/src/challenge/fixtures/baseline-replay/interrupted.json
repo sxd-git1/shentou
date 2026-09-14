@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "fixtureId": "baseline-interrupted-v1",
+  "challengeId": "fixture-web-interrupted",
+  "capturedAt": "2026-01-02T00:05:00.000Z",
+  "solvers": [
+    {
+      "solverId": "solver-interrupted",
+      "startedAt": "2026-01-02T00:00:00.000Z",
+      "outcome": "interrupted",
+      "jsonl": [
+        {
+          "type": "session",
+          "id": "session-interrupted",
+          "timestamp": "2026-01-02T00:00:00.000Z"
+        },
+        {
+          "type": "message",
+          "id": "message-interrupted-1",
+          "timestamp": "2026-01-02T00:01:00.000Z",
+          "message": {
+            "role": "assistant",
+            "timestamp": 1767312060000,
+            "content": [
+              {
+                "type": "toolCall",
+                "id": "call-interrupted-1",
+                "name": "http_request",
+                "arguments": {
+                  "method": "GET",
+                  "path": "/health"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "memory": [
+    {
+      "id": "mem_note_001",
+      "challengeId": "fixture-web-interrupted",
+      "kind": "note",
+      "content": "The solver stopped before confirming a finding.",
+      "refs": [],
+      "source": "observer:solver-interrupted",
+      "created_at": "2026-01-02T00:02:00.000Z",
+      "updated_at": "2026-01-02T00:02:00.000Z"
+    }
+  ],
+  "ideas": [
+    {
+      "id": "idea_interrupted_001",
+      "content": "Inspect the health endpoint response.",
+      "normalized": "inspect the health endpoint response.",
+      "status": "testing",
+      "result": "",
+      "created_at": "2026-01-02T00:01:30.000Z",
+      "updated_at": "2026-01-02T00:01:30.000Z"
+    }
+  ],
+  "submissions": []
+}

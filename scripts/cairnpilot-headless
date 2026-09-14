@@ -1,0 +1,165 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+function usage() {
+  console.error('Usage: cairnpilot-headless -t "<http-url>" [-jsd] [--json-output file] [--text-output file]');
+}
+
+function parseArgs(argv) {
+  const out = { target: "", jsonOutput: "", textOutput: "" };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "-t" || arg === "--target") out.target = argv[++i] || "";
+    else if (arg === "--json-output") out.jsonOutput = argv[++i] || "";
+    else if (arg === "--text-output") out.textOutput = argv[++i] || "";
+  }
+  return out;
+}
+
+function defaultPort(url) {
+  if (url.port) return url.port;
+  return url.protocol === "https:" ? "443" : "80";
+}
+
+function targetDir(url) {
+  return path.join(process.cwd(), ".cairnpilot-networks-output", `${url.hostname}_${defaultPort(url)}`);
+}
+
+function rawPath(root, url, method = "GET") {
+  const cleanMethod = method.toUpperCase().replace(/[^A-Z0-9_-]/g, "_");
+  const segments = url.pathname.split("/").filter(Boolean).map((part) => part.replace(/[<>:"\\|?*\x00-\x1f]/g, "_"));
+  const leaf = segments.pop() || "index";
+  const file = `${cleanMethod}_${leaf || "index"}.raw`;
+  return path.join(root, ...segments, file);
+}
+
+function collectUrls(text, target) {
+  const urls = new Set([target.href]);
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed);
+      const stack = [parsed];
+      while (stack.length) {
+        const item = stack.pop();
+        if (typeof item === "string" && /^https?:\/\//i.test(item)) urls.add(item);
+        else if (Array.isArray(item)) stack.push(...item);
+        else if (item && typeof item === "object") stack.push(...Object.values(item));
+      }
+    } catch {
+      for (const match of trimmed.matchAll(/https?:\/\/[^\s"'<>]+/gi)) urls.add(match[0]);
+    }
+  }
+  return [...urls].filter((value) => {
+    try {
+      const url = new URL(value);
+      return url.hostname === target.hostname;
+    } catch {
+      return false;
+    }
+  });
+}
+
+async function fetchRaw(urlText, root) {
+  const url = new URL(urlText);
+  let headers = "";
+  let body = "";
+  try {
+    const response = await fetch(url, {
+      redirect: "follow",
+      headers: { "User-Agent": "cairnpilot-headless-compat/1.0" },
+    });
+    headers = [...response.headers.entries()].map(([k, v]) => `${k}: ${v}`).join("\n");
+    body = await response.text();
+  } catch (error) {
+    const curl = spawnSync("curl", [
+      "-k",
+      "-i",
+      "-L",
+      "--max-time",
+      "20",
+      "-A",
+      "cairnpilot-headless-compat/1.0",
+      url.href,
+    ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    if (curl.status === 0 && curl.stdout) {
+      const parts = curl.stdout.split(/\r?\n\r?\n/);
+      headers = parts.shift() || "";
+      body = parts.join("\n\n");
+    } else {
+      headers = ":Fetch Error:";
+      body = (curl.stderr || (error instanceof Error ? error.message : String(error))).trim();
+    }
+  }
+  const raw = [
+    ":AssetURL:",
+    url.href,
+    "",
+    ":Method:",
+    "GET",
+    "",
+    ":Request Headers:",
+    "user-agent: cairnpilot-headless-compat/1.0",
+    "",
+    ":Response Headers:",
+    headers,
+    "",
+    ":Response Body:",
+    body,
+    "",
+  ].join("\n");
+  const output = rawPath(root, url, "GET");
+  mkdirSync(path.dirname(output), { recursive: true });
+  writeFileSync(output, raw, "utf8");
+  return { url: url.href, output };
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.target) {
+    usage();
+    process.exit(2);
+  }
+  const target = new URL(args.target);
+  if (!/^https?:$/.test(target.protocol)) throw new Error("target must start with http:// or https://");
+
+  const katana = spawnSync("katana", [
+    "-u", target.href,
+    "-d", "2",
+    "-jc",
+    "-xhr",
+    "-hl",
+    "-sc",
+    "-j",
+    "-silent",
+    "-timeout", "10",
+    "-ct", "60s",
+  ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+
+  const combined = `${katana.stdout || ""}\n${katana.stderr || ""}`;
+  const urls = collectUrls(combined, target).slice(0, 200);
+  const root = targetDir(target);
+  mkdirSync(root, { recursive: true });
+
+  const results = [];
+  for (const url of urls) {
+    try {
+      results.push(await fetchRaw(url, root));
+    } catch (error) {
+      results.push({ url, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  const summary = { target: target.href, outputRoot: root, katanaExitCode: katana.status, discovered: results };
+  if (args.jsonOutput) writeFileSync(args.jsonOutput, JSON.stringify(summary, null, 2), "utf8");
+  if (args.textOutput) writeFileSync(args.textOutput, combined, "utf8");
+  console.log(JSON.stringify(summary));
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+});
